@@ -757,6 +757,11 @@
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(10);
     doc.text('Reporte generado el ' + new Date().toLocaleString('es-MX', { dateStyle: 'long', timeStyle: 'short' }), 40, 50);
+    var brandLogo = document.querySelector('.gate-card .brand-logo');
+    if (brandLogo && brandLogo.complete && brandLogo.naturalWidth) {
+      var logoH = 28, logoW = logoH * (brandLogo.naturalWidth / brandLogo.naturalHeight);
+      try { doc.addImage(brandLogo, 'PNG', pageWidth - 40 - logoW, (70 - logoH) / 2, logoW, logoH); } catch (e) {}
+    }
 
     var filterParts = [];
     if (filterEstado.value) filterParts.push('Estado = ' + (ESTADO_LABEL[filterEstado.value] || filterEstado.value));
@@ -785,7 +790,33 @@
     y += 14;
     doc.text('Total de tickets: ' + reportTickets.length, 40, y);
     y += 14;
-    doc.text('Pendientes: ' + counts.pendiente + '   En proceso: ' + counts.en_proceso + '   Resueltos: ' + counts.resuelto + '   Archivados: ' + counts.archivado, 40, y);
+    var statColors = {
+      pendiente: [183, 121, 31],
+      en_proceso: [137, 98, 28],
+      resuelto: [28, 148, 99],
+      archivado: [87, 96, 122]
+    };
+    var statSegs = [
+      ['Pendientes', counts.pendiente, statColors.pendiente],
+      ['En proceso', counts.en_proceso, statColors.en_proceso],
+      ['Resueltos', counts.resuelto, statColors.resuelto],
+      ['Archivados', counts.archivado, statColors.archivado]
+    ];
+    var statX = 40;
+    statSegs.forEach(function (seg) {
+      var label = seg[0] + ': ';
+      var value = String(seg[1]);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(inkSoft[0], inkSoft[1], inkSoft[2]);
+      doc.text(label, statX, y);
+      statX += doc.getTextWidth(label);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(seg[2][0], seg[2][1], seg[2][2]);
+      doc.text(value, statX, y);
+      statX += doc.getTextWidth(value) + 16;
+    });
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(inkSoft[0], inkSoft[1], inkSoft[2]);
     y += 14;
     doc.text('Urgencia — Baja: ' + urg['Baja'] + '   Media: ' + urg['Media'] + '   Alta: ' + urg['Alta'] + '   Crítica: ' + urg['Crítica'], 40, y);
 
@@ -810,6 +841,25 @@
       styles: { font: 'helvetica', fontSize: 8, cellPadding: 4, textColor: ink, overflow: 'linebreak', valign: 'top' },
       headStyles: { fillColor: navy, textColor: 255, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [243, 246, 252] },
+      didParseCell: function (data) {
+        if (data.section === 'body' && data.column.index === 6) {
+          var rt = reportTickets[data.row.index];
+          var key = rt && rt.estado;
+          var estadoColors = {
+            pendiente: { text: [183, 121, 31], bg: [251, 240, 221] },
+            en_proceso: { text: [137, 98, 28], bg: [254, 243, 222] },
+            resuelto: { text: [28, 148, 99], bg: [228, 245, 236] },
+            archivado: { text: [87, 96, 122], bg: [221, 227, 240] }
+          };
+          var c = estadoColors[key];
+          if (c) {
+            data.cell.styles.textColor = c.text;
+            data.cell.styles.fillColor = c.bg;
+            data.cell.styles.fontStyle = 'bold';
+            data.cell.styles.halign = 'center';
+          }
+        }
+      },
       columnStyles: {
         0: { cellWidth: 58 },
         1: { cellWidth: 70 },
