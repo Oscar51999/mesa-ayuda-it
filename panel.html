@@ -91,6 +91,17 @@
   button.secondary:hover { border-color: var(--turquoise); color: var(--turquoise-deep); }
   button.danger { color: var(--critical); border-color: var(--critical-bg); }
   button.danger:hover { border-color: var(--critical); background: var(--critical-bg); }
+  .view-tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+  .tab-btn { font: inherit; font-weight: 600; font-size: 13.5px; color: var(--ink-soft); background: transparent; border: none; border-bottom: 2px solid transparent; padding: 10px 4px; cursor: pointer; margin-bottom: -1px; }
+  .tab-btn:hover { color: var(--turquoise-deep); }
+  .tab-btn.active { color: var(--turquoise-deep); border-bottom-color: var(--turquoise-deep); }
+  .bitacora-wrap { overflow-x: auto; }
+  .bitacora-table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; font-size: 13px; }
+  .bitacora-table th, .bitacora-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .bitacora-table th { background: var(--paper); font-weight: 600; color: var(--ink-soft); font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; }
+  .bitacora-table tbody tr:last-child td { border-bottom: none; }
+  .bitacora-table td.muted { color: var(--ink-soft); }
+  .bitacora-table td.folio { font-family: 'IBM Plex Mono', monospace; font-weight: 600; }
 
   .list { display: flex; flex-direction: column; gap: 10px; }
   .ticket { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; box-shadow: var(--shadow); }
@@ -236,6 +247,12 @@
 </div>
 
 <main>
+  <div class="view-tabs" id="view-tabs">
+    <button class="tab-btn active" data-view="tickets" type="button">Tickets</button>
+    <button class="tab-btn" data-view="bitacora" type="button">Bitácora</button>
+  </div>
+
+  <div id="view-tickets">
   <div class="stats" id="stats">
     <div class="stat" data-tone="pending"><div class="n" id="stat-pendiente">–</div><div class="l">Pendientes</div></div>
     <div class="stat" data-tone="progress"><div class="n" id="stat-proceso">–</div><div class="l">En proceso</div></div>
@@ -270,6 +287,40 @@
   <div class="list" id="list"></div>
   <div class="empty" id="empty" hidden><strong>Sin tickets todavía</strong>Los que lleguen por correo, regístralos aquí con “+ Nuevo ticket”.</div>
   <div class="locked" id="locked" hidden><strong>Panel no disponible en esta vista</strong>Abre este panel con tu sesión iniciada para ver y gestionar los tickets.</div>
+  </div>
+
+  <div id="view-bitacora" hidden>
+    <div class="toolbar">
+      <input type="search" id="bit-search" placeholder="Buscar por folio, nombre, área o descripción…">
+      <select id="bit-filter-estado">
+        <option value="">Todos los estados</option>
+        <option value="pendiente">Pendiente</option>
+        <option value="en_proceso">En proceso</option>
+        <option value="resuelto">Resuelto</option>
+        <option value="archivado">Archivado</option>
+      </select>
+      <span class="spacer"></span>
+      <button class="secondary" id="bit-report-btn" type="button">Generar reporte (PDF)</button>
+    </div>
+    <div class="bitacora-wrap">
+      <table class="bitacora-table" id="bit-table">
+        <thead>
+          <tr>
+            <th>Folio</th>
+            <th>Ticket</th>
+            <th>Creado</th>
+            <th>Atendido</th>
+            <th>Resuelto</th>
+            <th>Cierre</th>
+            <th>Estado</th>
+            <th>Días</th>
+          </tr>
+        </thead>
+        <tbody id="bit-tbody"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="bit-empty" hidden><strong>Sin tickets que coincidan</strong></div>
+  </div>
 </main>
 
 <div class="modal-backdrop" id="modal-backdrop" hidden>
@@ -890,6 +941,196 @@
       alert('No se pudo generar el reporte. Intenta de nuevo.');
     }
   });
+  var viewTabsEl = document.getElementById('view-tabs');
+  var viewTicketsEl = document.getElementById('view-tickets');
+  var viewBitacoraEl = document.getElementById('view-bitacora');
+  if (viewTabsEl) {
+    Array.prototype.forEach.call(viewTabsEl.querySelectorAll('.tab-btn'), function (btn) {
+      btn.addEventListener('click', function () {
+        Array.prototype.forEach.call(viewTabsEl.querySelectorAll('.tab-btn'), function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        var view = btn.dataset.view;
+        if (viewTicketsEl) viewTicketsEl.hidden = view !== 'tickets';
+        if (viewBitacoraEl) viewBitacoraEl.hidden = view !== 'bitacora';
+        if (view === 'bitacora') renderBitacora();
+      });
+    });
+  }
+
+  var bitSearchInput = document.getElementById('bit-search');
+  var bitFilterEstado = document.getElementById('bit-filter-estado');
+  var bitReportBtn = document.getElementById('bit-report-btn');
+  var bitTbody = document.getElementById('bit-tbody');
+  var bitEmpty = document.getElementById('bit-empty');
+
+  function matchesBitFilters(t) {
+    var q = (bitSearchInput && bitSearchInput.value.trim().toLowerCase()) || '';
+    if (q) {
+      var hay = ((t.id || '') + ' ' + (t.nombre || '') + ' ' + (t.area || '') + ' ' + (t.descripcion || '')).toLowerCase();
+      if (hay.indexOf(q) === -1) return false;
+    }
+    if (bitFilterEstado && bitFilterEstado.value && t.estado !== bitFilterEstado.value) return false;
+    return true;
+  }
+
+  function diasAbierto(t) {
+    var inicio = t.creado ? new Date(t.creado).getTime() : null;
+    if (!inicio) return '';
+    var fin = (t.fecha_cierre ? new Date(t.fecha_cierre).getTime() : Date.now());
+    var dias = Math.max(0, Math.round((fin - inicio) / 86400000));
+    return String(dias);
+  }
+
+  function renderBitacora() {
+    if (!bitTbody) return;
+    var rows = allTickets.filter(matchesBitFilters).slice().sort(function (a, b) { return (new Date(b.creado || 0)) - (new Date(a.creado || 0)); });
+    bitTbody.innerHTML = '';
+    if (bitEmpty) bitEmpty.hidden = rows.length > 0;
+    rows.forEach(function (t) {
+      var tr = document.createElement('tr');
+      tr.innerHTML =
+        '<td class="folio">' + s(t.id) + '</td>' +
+        '<td>' + s(t.nombre) + (t.area ? ' · ' + s(t.area) : '') + '</td>' +
+        '<td>' + s(fmtTime(t.creado)) + '</td>' +
+        '<td class="' + (t.fecha_atendido ? '' : 'muted') + '">' + (t.fecha_atendido ? s(fmtTime(t.fecha_atendido)) : '—') + '</td>' +
+        '<td class="' + (t.fecha_resuelto ? '' : 'muted') + '">' + (t.fecha_resuelto ? s(fmtTime(t.fecha_resuelto)) : '—') + '</td>' +
+        '<td class="' + (t.fecha_cierre ? '' : 'muted') + '">' + (t.fecha_cierre ? s(fmtTime(t.fecha_cierre)) : '—') + '</td>' +
+        '<td>' + s(ESTADO_LABEL[t.estado] || t.estado) + '</td>' +
+        '<td>' + diasAbierto(t) + '</td>';
+      bitTbody.appendChild(tr);
+    });
+  }
+
+  function buildBitacoraFilename() {
+    var d = new Date();
+    return 'bitacora-tickets-' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) +
+      '-' + pad2(d.getHours()) + pad2(d.getMinutes()) + '.pdf';
+  }
+
+  function generarReporteBitacoraPDF() {
+    if (!allTickets.length) {
+      alert('No hay tickets todavía para incluir en el reporte.');
+      return;
+    }
+    var reportTickets = allTickets.filter(matchesBitFilters).slice().sort(function (a, b) { return (new Date(b.creado || 0)) - (new Date(a.creado || 0)); });
+    if (!reportTickets.length) {
+      alert('No hay tickets que coincidan con los filtros actuales.');
+      return;
+    }
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      alert('No se pudo cargar el generador de PDF. Revisa tu conexión e intenta de nuevo.');
+      return;
+    }
+    var jsPDF = window.jspdf.jsPDF;
+    var doc = new jsPDF({ unit: 'pt', format: 'letter', orientation: 'landscape' });
+    if (typeof doc.autoTable !== 'function') {
+      alert('No se pudo cargar la tabla del reporte. Revisa tu conexión e intenta de nuevo.');
+      return;
+    }
+    var pageWidth = doc.internal.pageSize.getWidth();
+    var pageHeight = doc.internal.pageSize.getHeight();
+    var navy = [26, 61, 124];
+    var ink = [16, 27, 51];
+    var inkSoft = [87, 96, 122];
+
+    doc.setProperties({ title: 'Bitácora de Tickets IT · Grupo Firme' });
+
+    doc.setFillColor(navy[0], navy[1], navy[2]);
+    doc.rect(0, 0, pageWidth, 70, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.text('Bitácora de Tickets IT · Grupo Firme', 40, 32);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.text('Reporte generado el ' + new Date().toLocaleString('es-MX', { dateStyle: 'long', timeStyle: 'short' }), 40, 50);
+    var brandLogo = document.querySelector('.gate-card .brand-logo');
+    if (brandLogo && brandLogo.complete && brandLogo.naturalWidth) {
+      var logoH = 28, logoW = logoH * (brandLogo.naturalWidth / brandLogo.naturalHeight);
+      try { doc.addImage(brandLogo, 'PNG', pageWidth - 40 - logoW, (70 - logoH) / 2, logoW, logoH); } catch (e) {}
+    }
+
+    var filterParts = [];
+    if (bitFilterEstado && bitFilterEstado.value) filterParts.push('Estado = ' + (ESTADO_LABEL[bitFilterEstado.value] || bitFilterEstado.value));
+    if (bitSearchInput && bitSearchInput.value.trim()) filterParts.push('Búsqueda = "' + bitSearchInput.value.trim() + '"');
+    var filterLine = filterParts.length ? 'Filtros aplicados: ' + filterParts.join(' · ') : 'Sin filtros aplicados (todos los tickets)';
+
+    var y = 96;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.setTextColor(ink[0], ink[1], ink[2]);
+    doc.text('Resumen', 40, y);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10);
+    doc.setTextColor(inkSoft[0], inkSoft[1], inkSoft[2]);
+    y += 16;
+    doc.text(filterLine, 40, y);
+    y += 14;
+    doc.text('Total de tickets: ' + reportTickets.length, 40, y);
+    y += 14;
+
+    var rows = reportTickets.map(function (t) {
+      return [
+        t.id || '',
+        fmtTime(t.creado),
+        t.fecha_atendido ? fmtTime(t.fecha_atendido) : '—',
+        t.fecha_resuelto ? fmtTime(t.fecha_resuelto) : '—',
+        t.fecha_cierre ? fmtTime(t.fecha_cierre) : '—',
+        ESTADO_LABEL[t.estado] || t.estado || '',
+        diasAbierto(t)
+      ];
+    });
+
+    doc.autoTable({
+      startY: y + 16,
+      head: [['ID', 'Creado', 'Atendido', 'Resuelto', 'Cierre', 'Estado', 'Días']],
+      body: rows,
+      styles: { font: 'helvetica', fontSize: 9, cellPadding: 5, textColor: ink, overflow: 'linebreak', valign: 'top' },
+      headStyles: { fillColor: navy, textColor: 255, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [243, 246, 252] },
+      didParseCell: function (data) {
+        if (data.section === 'body' && data.column.index === 5) {
+          var rt = reportTickets[data.row.index];
+          var key = rt && rt.estado;
+          var estadoColors = {
+            pendiente: { text: [183, 121, 31], bg: [251, 240, 221] },
+            en_proceso: { text: [137, 98, 28], bg: [254, 243, 222] },
+            resuelto: { text: [28, 148, 99], bg: [228, 245, 236] },
+            archivado: { text: [87, 96, 122], bg: [221, 227, 240] }
+          };
+          var c = estadoColors[key];
+          if (c) {
+            data.cell.styles.textColor = c.text;
+            data.cell.styles.fillColor = c.bg;
+            data.cell.styles.fontStyle = 'bold';
+            data.cell.styles.halign = 'center';
+          }
+        }
+      },
+      margin: { left: 40, right: 40 },
+      didDrawPage: function (data) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(inkSoft[0], inkSoft[1], inkSoft[2]);
+        doc.text('Bitácora de Tickets IT · Grupo Firme — página ' + data.pageNumber, 40, pageHeight - 20);
+      }
+    });
+
+    doc.save(buildBitacoraFilename());
+  }
+
+  if (bitSearchInput) bitSearchInput.addEventListener('input', renderBitacora);
+  if (bitFilterEstado) bitFilterEstado.addEventListener('change', renderBitacora);
+  if (bitReportBtn) {
+    bitReportBtn.addEventListener('click', function () {
+      try {
+        generarReporteBitacoraPDF();
+      } catch (err) {
+        alert('No se pudo generar el reporte. Intenta de nuevo.');
+      }
+    });
+  }
+
 
   function scheduleUpdate(id, field, value) {
     var t = allTickets.filter(function (x) { return x.id === id; })[0];
@@ -1196,6 +1437,7 @@ function s(v) { return (v === null || v === undefined) ? '' : String(v); }
       reportBtn.disabled = false;
       renderStats(allTickets);
       renderList();
+      renderBitacora();
       refreshDetailIfOpen();
     }).catch(function () {
       connStatus.textContent = hasLoadedOnce ? 'Sin conexión (reintentando…)' : 'Datos no disponibles';
