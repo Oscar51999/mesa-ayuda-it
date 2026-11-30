@@ -620,10 +620,15 @@
     }
   }
 
-  function openDetail(t) {
+function openDetail(t) {
     currentDetailId = t.id;
     renderDetailBody(t);
     detailBackdrop.hidden = false;
+    if (!t.fecha_atendido) {
+      t.fecha_atendido = Date.now();
+      fetch(buildUrl({ action: 'attend', id: t.id })).catch(function () {});
+      if (typeof renderBitacora === 'function') renderBitacora();
+    }
   }
 
   function refreshDetailIfOpen() {
